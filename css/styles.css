@@ -26,3 +26,18 @@ section.list{padding:1.5rem 1rem 0}section.list>h2{margin-bottom:.75rem}
 .mini{height:260px;border-radius:10px;border:1px solid var(--line)}.page{padding:1.25rem 1rem}.page>h1{margin-bottom:1rem}.acts{display:flex;gap:.5rem;flex-wrap:wrap}
 #toast{position:fixed;left:50%;bottom:1.2rem;transform:translate(-50%,150%);background:var(--ink);color:#fff;padding:.7rem 1.1rem;border-radius:10px;transition:transform .25s;z-index:2000;max-width:92vw}#toast.on{transform:translate(-50%,0)}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
+/* ---- v2 ---- */
+:root{--r:18px}
+.top{background:#0b2a33;color:#fff}
+.brand{font-family:"Cherry Cream Soda",system-ui;font-weight:400;font-size:1.6rem;letter-spacing:.01em;color:#ffc61a}
+nav a{color:#f2f7f6;font-weight:700}
+nav a:hover{background:#ffffff26}
+nav a.on{background:#ffc61a;color:#0b2a33}
+#toast{background:#0b2a33;color:#fff}
+.stage{margin:1rem;border-radius:24px;overflow:hidden;border:1px solid var(--line);background:var(--card);box-shadow:0 10px 30px #0a1e2726}
+.stage .hero{height:clamp(240px,40vh,400px)}
+.search{margin:0;border:0;border-radius:0;box-shadow:none;padding:1rem;border-top:1px solid var(--line)}
+input,select,textarea,.btn{border-radius:12px}
+.chip{display:inline-block;padding:.1rem .65rem;border-radius:99px;font-size:.82rem;font-weight:700;border:1px solid #00000033}
+.car{display:flex;align-items:center;gap:.7rem}
+.thumb{width:64px;height:48px;object-fit:cover;border-radius:10px;border:1px solid var(--line)}
