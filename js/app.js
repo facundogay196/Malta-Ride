@@ -137,7 +137,7 @@ function authView(root) {
   const draw = () => {
     const s = mode === 'signup';
     root.innerHTML = `<form class="card narrow stack" id="af"><h2>${s ? 'Sign up' : 'Log in'}</h2>
-      <button type="button" class="btn ghost" id="gg">Continue with Google</button><p class="mut" style="margin:0;text-align:center">or use your email</p>
+      <button type="button" class="btn ghost" id="gg">Continue with <span class="goog"><i>G</i><i>o</i><i>o</i><i>g</i><i>l</i><i>e</i></span></button><p class="mut" style="margin:0;text-align:center">or use your email</p>
       ${s ? '<label>Name<input name="name" required maxlength="80" autocomplete="name"></label>' : ''}
       <label>Email<input name="email" type="email" required autocomplete="email"></label>
       <label>Password<input name="password" type="password" minlength="6" required autocomplete="${s ? 'new' : 'current'}-password"></label>
