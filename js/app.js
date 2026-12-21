@@ -120,12 +120,14 @@ function authView(root) {
   const draw = () => {
     const s = mode === 'signup';
     root.innerHTML = `<form class="card narrow stack" id="af"><h2>${s ? 'Sign up' : 'Log in'}</h2>
+      <button type="button" class="btn ghost" id="gg">Continue with Google</button><p class="mut" style="margin:0;text-align:center">or use your email</p>
       ${s ? '<label>Name<input name="name" required maxlength="80" autocomplete="name"></label>' : ''}
       <label>Email<input name="email" type="email" required autocomplete="email"></label>
       <label>Password<input name="password" type="password" minlength="6" required autocomplete="${s ? 'new' : 'current'}-password"></label>
       <button class="btn">${s ? 'Sign up' : 'Log in'}</button>
       <a href="#" id="sw">${s ? 'I already have an account' : 'New here? Create an account'}</a></form>`;
     $('#sw').onclick = e => { e.preventDefault(); mode = s ? 'login' : 'signup'; draw(); };
+    $('#gg').onclick = async () => { const { error } = await supabase.auth.signInWithOAuth({ provider: 'google', options: { redirectTo: location.origin + location.pathname } }); if (error) fail(error); };
     $('#af').onsubmit = async e => {
       e.preventDefault(); const f = Object.fromEntries(new FormData(e.target));
       const r = s ? await supabase.auth.signUp({ email: f.email, password: f.password, options: { data: { display_name: f.name } } })
