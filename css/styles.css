@@ -56,3 +56,4 @@ input[type=date],input[type=time],select{-webkit-appearance:none;appearance:none
 .goog i:nth-child(2),.goog i:nth-child(6){color:#ea4335}
 .goog i:nth-child(3){color:#fbbc05}
 .goog i:nth-child(5){color:#34a853}
+.lift.history{filter:grayscale(1);background:var(--bg);color:var(--mut)}
