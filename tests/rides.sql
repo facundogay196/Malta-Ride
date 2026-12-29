@@ -11,7 +11,6 @@ insert into vehicles(make,model,colour,registration,seat_capacity) values('Kia',
 select publish_ride(:'car',:'origin',:'dest',now()+interval '5 minutes',1,'Gate',null,35.9,14.4) as ride \gset
 set local app.uid=:'rider';
 insert into bookings(lift_id) values(:'ride') returning id as booking \gset
-set local app.uid=:'driver';
 set local app.uid=:'waiting';
 insert into bookings(lift_id) values(:'ride') returning id as pending \gset
 set local app.uid=:'driver';
@@ -42,7 +41,7 @@ begin
  end;
 end $$;
 select ride_gps(:'ride',35.9,14.4,10,clock_timestamp(),true);
-select 1/(status='published')::int from lifts where id=:'ride';
+select 1/((my_rides()#>>'{riding,0,lift,status}') is not distinct from 'published')::int;
 set local app.uid=:'driver';
 -- Project north along the same meridian, just outside and inside the 25 m radius.
 select ride_gps(:'ride',st_y(st_project('POINT(14.4 35.9)'::geography,25.1,0)::geometry),
@@ -51,9 +50,9 @@ select 1/(status='published')::int from lifts where id=:'ride';
 set local app.uid=:'rider';
 select ride_gps(:'ride',st_y(st_project('POINT(14.4 35.9)'::geography,0.2,0)::geometry),
                 14.4,10,clock_timestamp()-interval '9 seconds',true);
-select 1/(status='in_progress')::int from lifts where id=:'ride';
+select 1/((my_rides()#>>'{riding,0,lift,status}') is not distinct from 'in_progress')::int;
 set local app.uid=:'driver';
-select 1/(status='rejected')::int from bookings where id=:'pending';
+select 1/(exists(select from jsonb_array_elements(my_rides()#>'{driving,0,bookings}') b where b->>'id'=:'pending' and b->>'status'='rejected'))::int;
 select ride_action(:'ride','completed');
 insert into ratings(booking_id,stars) values(:'booking',5);
 reset role;
@@ -105,7 +104,9 @@ set local role authenticated;
 do $$
 declare b public.bookings;
 begin
- select * into strict b from bookings where status='pending';
+ select (r->>'id')::uuid,(k->>'id')::uuid into strict b.lift_id,b.id
+ from jsonb_array_elements(my_rides()->'driving') r,
+ jsonb_array_elements(r->'bookings') k where k->>'status'='pending';
  begin
    perform ride_action(b.lift_id,'accepted',b.id);
    raise exception 'Late acceptance succeeded';
@@ -129,9 +130,10 @@ select ride_gps(:'third',35.9,14.4,10,now(),true);
 select stop_ride_gps(:'third');
 set local app.uid=:'rider';
 select ride_gps(:'third',35.9,14.4,10,now(),true);
-select 1/(status='published')::int from lifts where id=:'third';
+select 1/(exists(select from jsonb_array_elements(my_rides()->'riding') b where b->'lift'->>'id'=:'third' and b->'lift'->>'status'='published'))::int;
 set local app.uid=:'driver';
 select ride_gps(:'third',35.9,14.4,10,now(),true);
 select ride_action(:'third','cancelled');
-select 1/(status='cancelled' and archived_at is not null)::int from bookings where id=:'seat';
+set local app.uid=:'rider';
+select 1/(exists(select from bookings where id=:'seat' and status='cancelled' and archived_at is not null))::int;
 rollback;

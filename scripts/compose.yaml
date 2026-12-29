@@ -1,0 +1,48 @@
+name: malta-ride-sandbox
+services:
+  db:
+    image: public.ecr.aws/supabase/postgres:17.6.1.054
+    environment:
+      POSTGRES_PASSWORD: ${DEV_PASSWORD:?Start through scripts/dev.mjs}
+      PGPASSWORD: ${DEV_PASSWORD}
+      POSTGRES_DB: postgres
+    tmpfs:
+      - /var/lib/postgresql/data:size=512m
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres"]
+      interval: 2s
+      timeout: 4s
+      retries: 45
+  auth:
+    image: public.ecr.aws/supabase/gotrue:v2.183.0
+    depends_on:
+      db:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:55323:9999"
+    environment:
+      GOTRUE_API_HOST: 0.0.0.0
+      GOTRUE_API_PORT: 9999
+      API_EXTERNAL_URL: http://127.0.0.1:55321/auth/v1
+      GOTRUE_SITE_URL: http://127.0.0.1:5173
+      GOTRUE_DB_DRIVER: postgres
+      GOTRUE_DB_DATABASE_URL: postgres://supabase_auth_admin:${DEV_PASSWORD}@db:5432/postgres?sslmode=disable
+      GOTRUE_JWT_SECRET: ${DEV_JWT:?Start through scripts/dev.mjs}
+      GOTRUE_JWT_AUD: authenticated
+      GOTRUE_JWT_DEFAULT_GROUP_NAME: authenticated
+      GOTRUE_EXTERNAL_EMAIL_ENABLED: "true"
+      GOTRUE_MAILER_AUTOCONFIRM: "true"
+  rest:
+    image: public.ecr.aws/supabase/postgrest:v13.0.7
+    depends_on:
+      db:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:55324:3000"
+    environment:
+      PGRST_DB_URI: postgres://authenticator:${DEV_PASSWORD}@db:5432/postgres?sslmode=disable
+      PGRST_DB_SCHEMAS: public
+      PGRST_DB_EXTRA_SEARCH_PATH: public,extensions
+      PGRST_DB_ANON_ROLE: anon
+      PGRST_JWT_SECRET: ${DEV_JWT}
+      PGRST_DB_MAX_ROWS: 1000

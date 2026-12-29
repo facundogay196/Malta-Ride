@@ -1,0 +1,6 @@
+{
+  "id":"./", "name":"Malta Ride", "short_name":"Malta Ride",
+  "scope":"./", "start_url":"./", "display":"standalone",
+  "background_color":"#eef2f1", "theme_color":"#0b2a33",
+  "icons":[{"src":"./icon.svg","sizes":"any","type":"image/svg+xml"}]
+}

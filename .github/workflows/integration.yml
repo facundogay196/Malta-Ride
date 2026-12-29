@@ -1,0 +1,46 @@
+name: Malta Ride integration
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+
+jobs:
+  integration:
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.5.6
+      - name: Client, environment and push
+        run: |
+          node --input-type=module --check < js/app.js
+          node --test tests/*.test.mjs
+          deno run --no-lock --allow-env tests/deno/push.mjs
+      - name: Simulate a phone in Valletta
+        run: |
+          npm install --prefix "$RUNNER_TEMP/qa" --ignore-scripts --no-audit --no-fund playwright-core@1.55.1 leaflet@1.9.4 @supabase/supabase-js@2.45.4
+          NODE_PATH="$RUNNER_TEMP/qa/node_modules" node tests/malta-browser.cjs
+      - name: Supabase authentication and API
+        run: |
+          node scripts/dev.mjs &
+          server=$!
+          trap 'kill -TERM "$server" 2>/dev/null || true; wait "$server" || true' EXIT
+          for i in {1..120}; do
+            kill -0 "$server" || exit 1
+            if curl -fs http://127.0.0.1:5173/dev-config.json >/dev/null; then break; fi
+            sleep 2
+          done
+          node tests/local-api.mjs
+          NODE_PATH="$RUNNER_TEMP/qa/node_modules" node tests/account-browser.cjs
+      - name: Database integration, race, cron, health and restore
+        run: |
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/python" -m pip install cryptography
+          docker build --platform linux/amd64 -t malta-ride-qa:16 -f tests/Dockerfile tests
+          "$RUNNER_TEMP/venv/bin/python" tests/integration.py

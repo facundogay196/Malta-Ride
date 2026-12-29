@@ -8,3 +8,12 @@ export function instants(date,time='00:00') {
   return ['+02:00','+01:00'].map(offset=>new Date(date+'T'+time+offset))
     .filter(d=>Number.isFinite(+d) && calendar.format(d)===date+' '+time);
 }
+
+// Compare successive local midnights. Ordinary days need no notice.
+export function clockChange(date) {
+  if (!date) return '';
+  const hours=(instants(nextDay(date))[0]-instants(date)[0])/3600000;
+  if (hours===23) return 'Malta clocks move forward on this date. At 02:00 the time becomes 03:00.';
+  if (hours===25) return 'Malta clocks move back on this date. At 03:00 the time becomes 02:00 again.';
+  return '';
+}

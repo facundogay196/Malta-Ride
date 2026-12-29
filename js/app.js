@@ -3,17 +3,15 @@ import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js
 
 const L = window.L, $ = (s, r = document) => r.querySelector(s), app = $('#app');
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-import { fmt, day, nextDay, instants } from './malta.mjs';
+import { fmt, day, nextDay, instants, clockChange } from './malta.mjs';
+import { createChat } from './chat.mjs';
+function clockNotice(instant) {
+  const message = clockChange(day(new Date(instant)));
+  return message ? `<aside class="clock-note">${message} Departure is shown in Malta time.</aside>` : '';
+}
 const availability = n => n===1 ? 'Only 1 seat left' : n>0 ? n+' seats left' : 'Full';
-const toast = m => { const t = $('#toast'); t.textContent = m; t.classList.add('on'); clearTimeout(toast.t); toast.t = setTimeout(() => t.classList.remove('on'), 3800); };
-const DB_MSG = [ /* Maps the Spanish trigger messages from the schema to English */
-  [/capacidad del veh/i, 'The ride offers more seats than the vehicle can carry.'], [/viaje nuevo debe estar publicado/i, 'A new ride must be published.'],
-  [/salida debe ser futura/i, 'Departure must be in the future.'], [/veh[ií]culo est[aá] inactivo/i, 'That vehicle is inactive.'],
-  [/Ya hay (\d+) reservas aceptadas/i, 'There are already $1 accepted bookings.'], [/viaje ya est[aá] cerrado/i, 'This ride is already closed.'],
-  [/Cambio de estado no permitido/i, 'That status change is not allowed.'], [/viajes abiertos que ofrecen m[aá]s asientos/i, 'Open rides offer more seats than that.'],
-  [/no puede reservar su propio viaje/i, 'Drivers cannot book their own ride.'], [/no admite reservas/i, 'This ride is not accepting bookings.'], [/No quedan asientos/i, 'No seats left.']];
-const tr = m => { for (const [re, t] of DB_MSG) { const x = re.exec(m); if (x) return t.replace('$1', x[1] ?? ''); } return m; };
-const fail = e => { console.error(e); toast(e.code === '23505' ? 'That record already exists (duplicate plate, or you already requested this ride).' : e.code === '23503' ? 'Cannot delete: it has rides linked to it. Deactivate it instead.' : e.code === '42501' ? 'You do not have permission to do that.' : tr(e.message || 'Unexpected error')); };
+import { toast, dismissToast, fail, friendlyError, fieldError, clearField, setupFeedback } from './feedback.mjs';
+setupFeedback(app);
 
 if (SUPABASE_URL.includes('TU-PROYECTO')) {
   app.innerHTML = '<div class="card narrow"><h2>Supabase is not configured</h2><p>Edit <code>js/config.js</code> with your project URL and anon key.</p></div>';
@@ -35,12 +33,15 @@ function parsePoint(v) {
 const baseMap = (el, c = [35.92, 14.43], z = 10) => {
   const m = L.map(el).setView(c, z);
   L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors' }).addTo(m);
+  const resize=setTimeout(()=>m.invalidateSize(),50);
+  m.once('unload',()=>clearTimeout(resize));
   return m;
 };
 
 /* ---------- Estado ---------- */
 let user = null, locs = [], loc = {}, cleanup;
 const name = id => loc[id]?.locality_name ?? '—';
+const chat = createChat({supabase, url:SUPABASE_URL, name, toast});
 const opts = (ph, sel) => `<option value="">${ph}</option>` + ['Malta', 'Gozo and Comino'].map(g =>
   `<optgroup label="${g}">${locs.filter(l => (l.pos.lat >= 36 ? 'Gozo and Comino' : 'Malta') === g).map(l => `<option value="${l.id}"${l.id === sel ? ' selected' : ''}>${esc(l.locality_name)}</option>`).join('')}</optgroup>`).join('');
 /* Popular models seen in Malta (curated list, not official statistics). Users can still type anything else. */
@@ -70,7 +71,6 @@ const STATUS = { archived: ['', 'Completed'], pending: ['warn', 'Waiting for dri
 const tag = s => `<span class="tag ${STATUS[s][0]}">${STATUS[s][1]}</span>`;
 
 /* ---------- 1. HOME: MAPA → BÚSQUEDA → VIAJES QUE SE OFRECEN ---------- */
-const LIFT = 'id,driver_id,origin_id,destination_id,departure_at,seats,status,driver:profiles!lifts_driver_id_fkey(display_name)';
 async function home(root, signal) {
   root.innerHTML = `
     <div class="stage"><section class="hero"><div id="map"></div></section>
@@ -94,9 +94,14 @@ async function home(root, signal) {
     L.circleMarker([l.pos.lat, l.pos.lng], { radius: 6, color: '#0b6e79', weight: 2, fillColor: '#f2b705', fillOpacity: .95 }).addTo(map).bindPopup(box);
   });
 
-  let search;
+  const pageSize=20, cursors=[null];
+  let search, next, filters;
+  const pager=document.createElement('div');
+  pager.className='acts';
+  pager.setAttribute('aria-label','Search pages');
+  lst.after(pager);
   signal.addEventListener('abort',()=>search?.abort(),{once:true});
-  async function load() {
+  async function load(reset=true) {
     if (signal.aborted) return;
     search?.abort();
     search=new AbortController();
@@ -105,26 +110,25 @@ async function home(root, signal) {
     if (!user) { lst.innerHTML = '<div class="card"><b>Log in to see available rides.</b><p class="mut">For safety, only registered members can see rides.</p><a class="btn" href="#/auth">Log in or sign up</a></div>'; return; }
     lst.innerHTML = '<p class="mut">Searching…</p>';
     const f = Object.fromEntries(new FormData(sf));
-    let q = supabase.from('lifts').select(LIFT).eq('status', 'published').gt('departure_at', new Date().toISOString()).order('departure_at').limit(60);
-    if (f.o) q = q.eq('origin_id', f.o);
-    if (f.d) q = q.eq('destination_id', f.d);
-    if (f.day) q=q.gte('departure_at',instants(f.day)[0].toISOString()).lt('departure_at',instants(nextDay(f.day))[0].toISOString());
-    const {data,error}=await q.abortSignal(current);
+    const signature=JSON.stringify(f);
+    if(reset || filters!==signature) cursors.length=1;
+    filters=signature;
+    pager.replaceChildren();
+    const cursor=cursors.at(-1);
+    const {data,error}=await supabase.rpc('search_rides',{
+      p_origin:f.o||null,p_destination:f.d||null,
+      p_start:f.day?instants(f.day)[0].toISOString():null,
+      p_end:f.day?instants(nextDay(f.day))[0].toISOString():null,
+      p_after:cursor?.departure_at||null,p_after_id:cursor?.id||null
+    }).abortSignal(current);
     if(current.aborted) return;
-    const unavailable=e=>{ lst.textContent='Availability unavailable. Please search again.'; fail(e); };
-    if(error) return unavailable(error);
-    const ids=data.map(l=>l.id), left={}, mine={};
-    if(ids.length){
-      const [counts,bookings]=await Promise.all([
-        supabase.rpc('lift_seats_left',{p_lift_ids:ids}).abortSignal(current),
-        supabase.from('bookings').select('lift_id,status').in('lift_id',ids).eq('passenger_id',user.id).in('status',['pending','accepted']).abortSignal(current)
-      ]);
-      if(current.aborted) return;
-      if(counts.error||bookings.error) return unavailable(counts.error||bookings.error);
-      counts.data.forEach(x=>left[x.lift_id]=x.seats_left);
-      bookings.data.forEach(x=>mine[x.lift_id]=x.status);
-    }
-    const rows=data.map(l=>({...l,n:left[l.id]})).filter(l=>l.n>0||mine[l.id]||l.driver_id===user.id);
+    if(error){lst.textContent='Availability unavailable. Please search again.';fail(error);return;}
+    const rows=data.slice(0,pageSize);
+    next=data.length>pageSize ? rows.at(-1) : null;
+    if(cursors.length>1||next) pager.innerHTML=`
+      <button class="btn ghost sm" data-prev ${cursors.length===1?'disabled':''}>Previous</button>
+      <span class="mut">Page ${cursors.length}</span>
+      <button class="btn sm" data-next ${next?'':'disabled'}>Next</button>`;
     const pts = [];
     rows.forEach(l => {
       const a = loc[l.origin_id]?.pos, b = loc[l.destination_id]?.pos; if (!a || !b) return;
@@ -133,23 +137,71 @@ async function home(root, signal) {
     if (pts.length && (f.o || f.d)) map.fitBounds(pts, { padding: [40, 40] });
     lst.innerHTML = rows.length ? rows.map(l => `
       <article class="card lift">
-        <div class="row"><span class="when">${fmt(l.departure_at)}</span><span class="tag ${l.n > 0 ? 'ok' : 'no'}">${l.n==null?'Availability unknown':availability(l.n)}</span></div>
+        <div class="row"><span class="when">${fmt(l.departure_at)}</span><span class="tag ${l.remaining > 0 ? 'ok' : 'no'}">${availability(l.remaining)}</span></div>
         <div class="route">${esc(name(l.origin_id))}<i>→</i>${esc(name(l.destination_id))}</div>
-        <div class="row"><span class="mut">Driver: ${esc(l.driver?.display_name)}</span>
-          ${l.driver_id === user.id ? '<span class="tag">Your ride</span>' : mine[l.id] ? tag(mine[l.id]) : l.n > 0 ? `<button class="btn sm" data-book="${l.id}">Request seat</button>` : ''}</div>
+        <div class="row"><span class="mut">Driver: ${esc(l.driver_name)}</span>
+          ${l.own ? '<span class="tag">Your ride</span>' : l.booking_id ? tag(l.booking_status)+chat.button(l.booking_id) : l.remaining > 0 ? `<button class="btn sm" data-book="${l.id}">Request seat</button>` : ''}</div>
+        ${clockNotice(l.departure_at)}
+        <details class="ride-details" data-ride="${l.id}">
+          <summary>Ride details</summary>
+          <div class="driver-info">
+            <div><small class="mut">Driver</small><br><b>${esc(l.driver_name)}</b></div>
+            <div class="driver-rating" role="status">Loading rating…</div>
+          </div>
+          <small class="mut">One seat per passenger. The meeting point is shared after confirmation.</small>
+        </details>
       </article>`).join('') : '<div class="card"><b>No rides match those filters.</b><p class="mut">Heading that way? Offer your ride and fill your empty seats.</p><a class="btn" href="#/offer">Offer a ride</a></div>';
   }
+  lst.addEventListener('toggle', async event => {
+    const details=event.target;
+    if (!details.matches('details[open]') || !user || details.dataset.loading) return;
+    details.dataset.loading='true';
+    const rating=$('.driver-rating',details);
+    const {data,error}=await supabase.rpc('driver_reputation',{p_lift:details.dataset.ride})
+      .abortSignal(search.signal);
+    if (!details.isConnected || signal.aborted) return;
+    delete details.dataset.loading;
+    const review=data?.[0];
+    if (error || !review) {
+      rating.textContent='Driver rating unavailable. Reopen to retry.';
+    } else if (!Number(review.rating_count)) {
+      rating.textContent='No driver ratings yet';
+    } else {
+      const n=Number(review.rating_count);
+      rating.textContent=`★ ${Number(review.average_stars).toFixed(1)} / 5 · ${n} ${n===1?'rating':'ratings'} as driver`;
+      if(Array.isArray(review.stars_5_to_1)){
+        const breakdown=document.createElement('div');
+        breakdown.className='rating-breakdown';
+        review.stars_5_to_1.forEach((value,i)=>{
+          const row=document.createElement('label'),bar=document.createElement('meter');
+          bar.max=n;
+          bar.value=Number(value);
+          row.append(`${5-i} ★`,bar,String(bar.value));
+          breakdown.append(row);
+        });
+        rating.append(breakdown);
+      }
+    }
+  },true);
+  pager.onclick=async event=>{
+    if(event.target.matches('[data-next]')&&next) cursors.push(next);
+    else if(event.target.matches('[data-prev]')&&cursors.length>1) cursors.pop();
+    else return;
+    await load(false);
+    if(lst.isConnected) lst.scrollIntoView({block:'start'});
+  };
+  window.addEventListener('online',()=>load(false),{signal});
   sf.onsubmit = e => { e.preventDefault(); load(); };
   root.onclick = async e => {
     const b = e.target.closest('[data-book]'); if (!b) return; b.disabled = true;
     const { error } = await supabase.from('bookings').insert({ lift_id: b.dataset.book });
     if(signal.aborted) return;
-    if (error) fail(error); else toast('Request sent. The driver needs to accept it.');
-    load();
+    if (error) fail(error, null, 'booking'); else toast('Request sent. The driver needs to accept it.', 'success');
+    load(false);
   };
-  const refresh=setInterval(()=>{if(user&&!document.hidden&&!root.querySelector('[data-book]:disabled')) load();},30000);
+  const refresh=setInterval(()=>{if(user&&navigator.onLine&&!document.hidden&&!root.querySelector('[data-book]:disabled,details[open]')) load(false);},30000);
   signal.addEventListener('abort',()=>clearInterval(refresh),{once:true});
-  load(); setTimeout(() => map.invalidateSize(), 50);
+  load();
   return () => map.remove();
 }
 
@@ -168,12 +220,15 @@ function authView(root) {
     $('#sw').onclick = e => { e.preventDefault(); mode = s ? 'login' : 'signup'; draw(); };
     $('#gg').onclick = async () => { const { error } = await supabase.auth.signInWithOAuth({ provider: 'google', options: { redirectTo: location.origin + location.pathname } }); if (error) fail(error); };
     $('#af').onsubmit = async e => {
-      e.preventDefault(); const f = Object.fromEntries(new FormData(e.target));
+      e.preventDefault(); const form = e.target, f = Object.fromEntries(new FormData(form));
       const r = s ? await supabase.auth.signUp({ email: f.email, password: f.password, options: { data: { display_name: f.name } } })
                   : await supabase.auth.signInWithPassword({ email: f.email, password: f.password });
-      if (r.error) return fail(r.error);
-      if (s && !r.data.session) toast('Account created. Confirm your email, then log in.');
-      else location.hash = '#/';
+      if (r.error?.code==='user_banned') return blockAccount();
+      if (r.error) return form.isConnected && fail(r.error, form);
+      if (s && !r.data.session) toast('Account created. Confirm your email, then log in.', 'success');
+      else {
+        await setSession(r.data.session?.user, s ? 'Your account is ready.' : 'You’re logged in.');
+      }
     };
   };
   draw();
@@ -200,8 +255,8 @@ async function vehicles(root, signal) {
       try {
         const { error } = await supabase.from('vehicles').insert({ ...f, registration: f.registration.trim().toUpperCase(), seat_capacity: +f.seat_capacity });
         if(signal.aborted) return;
-        if (error) throw error; toast('Vehicle saved'); draw();
-      } catch (err) { fail(err); btn.disabled = false; }
+        if (error) throw error; toast('Vehicle saved.', 'success'); draw();
+      } catch (err) { if(e.target.isConnected) fail(err, e.target); btn.disabled = false; }
     };
   };
   root.onclick = async e => {
@@ -210,7 +265,9 @@ async function vehicles(root, signal) {
     else if (d && confirm('Delete this vehicle?')) r = await supabase.from('vehicles').delete().eq('id', d.dataset.del);
     else return;
     if(signal.aborted) return;
-    if (r.error) fail(r.error); draw();
+    if (r.error) return fail(r.error, null, d ? 'delete' : 'toggle');
+    toast(d ? 'Vehicle deleted.' : t.dataset.st === 'active' ? 'Vehicle deactivated.' : 'Vehicle activated.', 'success');
+    draw();
   };
   draw();
 }
@@ -223,6 +280,14 @@ async function offer(root, signal) {
     <label>Vehicle<select name="vehicle_id">${vs.map(v => `<option value="${v.id}" data-cap="${v.seat_capacity}">${esc(v.colour)} ${esc(v.make)} ${esc(v.model)}</option>`).join('')}</select></label>
     <div class="grid2"><label>From<select name="origin_id" required>${opts('Choose…')}</select></label><label>To<select name="destination_id" required>${opts('Choose…')}</select></label></div>
     <div class="grid2"><label>Date<input type="date" name="day" min="${day()}" required></label><label>Malta time<input type="time" name="time" step="300" required></label></div>
+    <aside class="clock-note" id="clock" role="status" hidden></aside>
+    <label id="fold" hidden>Which occurrence?
+      <select name="occurrence" disabled>
+        <option value="">Choose the time in Malta</option>
+        <option value="0">First · summer time (UTC+2)</option>
+        <option value="1">Second · winter time (UTC+1)</option>
+      </select>
+    </label>
     <div class="acts"><button type="button" class="btn ghost sm" data-d="0">Today</button><button type="button" class="btn ghost sm" data-d="1">Tomorrow</button></div>
     <label>Seats you offer<input type="number" name="seats" min="1" value="1" required></label>
     <label>Meeting point (tap the map to place it)<div id="pm" class="mini"></div></label>
@@ -233,17 +298,36 @@ async function offer(root, signal) {
   const f = $('#of'), map = baseMap('pm'); let pin = null;
   const cap = () => { f.seats.max = f.vehicle_id.selectedOptions[0].dataset.cap; if (+f.seats.value > +f.seats.max) f.seats.value = f.seats.max; }; cap(); f.vehicle_id.onchange = cap;
   f.origin_id.onchange = () => { const p = loc[f.origin_id.value]?.pos; if (p) map.setView([p.lat, p.lng], 14); };
-  map.on('click', e => { pin ? pin.setLatLng(e.latlng) : pin = L.marker(e.latlng).addTo(map); });
-  f.querySelectorAll('[data-d]').forEach(b => b.onclick = () => { f.day.value = b.dataset.d==='1'?nextDay(day()):day(); });
-  setTimeout(() => map.invalidateSize(), 50);
+  map.on('click', e => { clearField($('#pm')); pin ? pin.setLatLng(e.latlng) : pin = L.marker(e.latlng).addTo(map); });
+  function updateClock() {
+    clearField(f.time);
+    clearField(f.occurrence);
+    const date=f.day.value, time=f.time.value.slice(0,5);
+    const choices=date&&time ? instants(date,time) : null;
+    const notice=$('#clock',f);
+    notice.textContent=clockChange(date);
+    notice.hidden=!notice.textContent;
+    f.time.setCustomValidity(choices?.length===0?'That time does not exist in Malta. Choose another time.':'');
+    const repeated=choices?.length===2;
+    $('#fold',f).hidden=!repeated;
+    f.occurrence.disabled=!repeated;
+    f.occurrence.required=repeated;
+    f.occurrence.value='';
+  }
+  f.day.oninput=f.time.oninput=updateClock;
+  f.querySelectorAll('[data-d]').forEach(b => b.onclick = () => {
+    f.day.value=b.dataset.d==='1'?nextDay(day()):day();
+    updateClock();
+  });
   f.onsubmit = async e => {
     e.preventDefault(); const v = Object.fromEntries(new FormData(f)), btn = e.submitter || f.querySelector('[type="submit"]');
-    if (v.origin_id === v.destination_id) return toast('Origin and destination must be different.');
-    if (!pin) return toast('Place the meeting point on the map.');
+    if (v.origin_id === v.destination_id) return fieldError(f.destination_id, 'Origin and destination must be different.');
+    if (!pin) return fieldError($('#pm'), 'Place the meeting point on the map.');
     const choices=instants(v.day,v.time.slice(0,5));
-    if(!choices.length) return toast('This Malta time does not exist due to daylight saving.');
-    const when=choices.length===2 && !confirm('This hour occurs twice. OK for summer time (UTC+2), Cancel for winter time (UTC+1).')?choices[1]:choices[0];
-    if(when<=new Date()) return toast('Pick a future Malta time.');
+    if(!choices.length) return fieldError(f.time, 'This Malta time does not exist due to daylight saving.');
+    const when=choices.length===2 ? choices[v.occurrence] : choices[0];
+    if (!when) return fieldError(f.occurrence, 'Choose which Malta time you mean.');
+    if(when<=new Date()) return fieldError(f.time, 'Pick a future Malta time.');
     if(btn.disabled) return;
     btn.disabled=true;
     const {lat,lng}=pin.getLatLng();
@@ -251,8 +335,8 @@ async function offer(root, signal) {
       p_departure:when.toISOString(),p_seats:+v.seats,p_label:v.label,p_note:v.pickup_note||null,p_lat:lat,p_lng:lng});
     if(signal.aborted) return;
     btn.disabled = false;
-    if (r.error) return fail(r.error);
-    toast('Ride published'); location.hash = '#/trips';
+    if (r.error) return fail(r.error, f);
+    toast('Ride published.', 'success'); location.hash = '#/trips';
   };
   return () => map.remove();
 }
@@ -270,7 +354,7 @@ function trips(root,signal) {
     tracking=null;
   }
   function track(id,confirmStart){
-    if(!navigator.geolocation) return toast('GPS requires HTTPS and location permission.');
+    if(!navigator.geolocation) return toast('GPS requires HTTPS and location permission.', 'error');
     stop(tracking?.id!==id);
     const session={id,controller:new AbortController()};
     tracking=session;
@@ -281,7 +365,7 @@ function trips(root,signal) {
       if(el) el.textContent=text;
     };
     const sample=()=>{
-      if(session.pending||tracking!==session) return;
+      if(session.pending||tracking!==session||!navigator.onLine) return;
       session.pending=true;
       navigator.geolocation.getCurrentPosition(async fix=>{
         if(tracking!==session) return;
@@ -291,35 +375,39 @@ function trips(root,signal) {
           .abortSignal(session.controller.signal);
         if(tracking!==session) return;
         session.pending=false;
-        if(error) return show(error.message);
+        if(error) {
+          const [message]=friendlyError(error);
+          if(messages.get(id)!==message) toast(message, /accurate/.test(message)?'warning':'error');
+          return show(message);
+        }
         confirmStart=false;
         show(`${data.near}/${data.total} nearby (25 m) · ${new Date().toLocaleTimeString('en-GB',{timeZone:'Europe/Malta'})} Malta`);
-        if(data.started) {toast('Ride started'); draw();}
+        if(data.started) {toast('Ride started.', 'success'); draw();}
       },err=>{
         session.pending=false;
         if(tracking!==session) return;
-        show(err.message);
-        if(err.code===1){stop();toast('Location permission denied');draw();}
+        if(err.code===1){stop();toast('Allow location access to share your GPS.', 'error');draw();return;}
+        const message='GPS position unavailable. Retrying…';
+        if(messages.get(id)!==message) toast(message,'warning');
+        show(message);
       },{enableHighAccuracy:true,maximumAge:0,timeout:12000});
     };
     session.timer=setInterval(sample,3000);
-    show('Getting GPS position…'); sample(); draw();
+    toast('Waiting for your GPS position…', 'info'); show('Getting GPS position…'); sample(); draw();
   }
   async function draw(){
     if(signal.aborted) return;
     read?.abort();
     read=new AbortController();
     const current=read.signal;
-    const fields='id,origin_id,destination_id,departure_at,status,ended_at';
-    const [passenger,driver,ratings]=await Promise.all([
-      supabase.from('bookings').select(`id,status,lift:lifts(${fields},driver:profiles!lifts_driver_id_fkey(display_name),vehicle:vehicles(make,model,colour,registration),meeting_point:meeting_points(label,pickup_note,coordinates))`).eq('passenger_id',user.id).order('requested_at',{ascending:false}),
-      supabase.from('lifts').select(`${fields},seats,bookings(id,status,passenger:profiles!bookings_passenger_id_fkey(display_name))`).eq('driver_id',user.id).order('departure_at',{ascending:false}),
-      supabase.from('ratings').select('booking_id').eq('reviewer_id',user.id)
+    const [rides,ratings]=await Promise.all([
+      supabase.rpc('my_rides'),
+      supabase.from('ratings').select('booking_id,role,stars')
     ].map(q=>q.abortSignal(current)));
     if(current.aborted) return;
-    const error=passenger.error||driver.error||ratings.error;
+    const error=rides.error||ratings.error;
     if(error){fail(error);return;}
-    const rated=new Set(ratings.data.map(r=>r.booking_id));
+    const scores=new Map(ratings.data.map(r=>[r.booking_id+':'+r.role,Number(r.stars)]));
     const sections={Driving:[],Riding:[],History:[]};
     const active=new Set();
     function card(l,b){
@@ -330,8 +418,12 @@ function trips(root,signal) {
         (published&&!future&&(!confirmed||delta<=-900000));
       const button=(action,label,booking='',disabled=false)=>`<button class="btn sm ${action==='cancelled'?'bad':''}" data-action="${action}" data-booking="${booking}" ${disabled?'disabled':''}>${label}</button>`;
       const rating=k=>{
-        if(k.status!=='completed'||!l.ended_at||rated.has(k.id)||Date.now()>=Date.parse(l.ended_at)+72*3600000) return '';
-        return button('rate','Rate',k.id);
+        if(!['completed','archived'].includes(k.status)||!l.ended_at) return '';
+        const given=scores.get(k.id+(driving?':passenger':':driver'));
+        const received=scores.get(k.id+(driving?':driver':':passenger'));
+        const summary=[given&&`You gave ${given} ★`,received&&`You received ${received} ★`].filter(Boolean).join(' · ');
+        const canRate=k.status==='completed'&&!given&&Date.now()<Date.parse(l.ended_at)+72*3600000;
+        return (summary?`<small>${summary}</small>`:'')+(canRate?button('rate','Rate',k.id):'');
       };
       let details='';
       if(driving){
@@ -339,10 +431,11 @@ function trips(root,signal) {
         for(const k of l.bookings){
           if(!future&&k.status==='pending') continue;
           details+=`<div class="row"><span>${esc(k.passenger?.display_name)} ${history?'':tag(k.status)}</span>
-            <span class="acts">${future&&k.status==='pending'?button('accepted','Accept',k.id,confirmed>=l.seats)+button('rejected','Decline',k.id):rating(k)}</span></div>`;
+            <span class="acts">${!history&&(k.status==='accepted'||(future&&k.status==='pending'))?chat.button(k.id):''}${future&&k.status==='pending'?button('accepted','Accept',k.id,confirmed>=l.seats)+button('rejected','Decline',k.id):rating(k)}</span></div>`;
         }
       } else {
         details+=`<div>Driver · ${esc(l.driver?.display_name)} ${rating(b)}</div>`;
+        if(!history) details+=`<div>${chat.button(b.id)}</div>`;
         if(confirmed&&!history){
           const v=l.vehicle,m=l.meeting_point,p=parsePoint(m?.coordinates);
           if(v) details+=`<div class="car">${carIcon(v)} ${esc(v.make)} ${esc(v.model)} ${colourChip(v.colour)} <span class="plate">${esc(v.registration)}</span></div>`;
@@ -363,10 +456,10 @@ function trips(root,signal) {
       const state=history&&published&&delta<=0?'Past':tag(b&&(!running||history)&&l.status!=='cancelled'?b.status:l.status);
       sections[history?'History':driving?'Driving':'Riding'].push(`<article data-lift="${l.id}" class="card lift ${history?'history':''}">
         <div class="row"><span>${driving?'Driving':'Riding'} · ${fmt(l.departure_at)}</span>${state}</div>
-        <div class="route">${esc(name(l.origin_id))} → ${esc(name(l.destination_id))}</div>${details}</article>`);
+        <div class="route">${esc(name(l.origin_id))} → ${esc(name(l.destination_id))}</div>${clockNotice(l.departure_at)}${details}</article>`);
     }
-    driver.data.forEach(l=>card(l));
-    passenger.data.forEach(b=>{if(b.lift) card(b.lift,b);});
+    rides.data.driving.forEach(l=>card(l));
+    rides.data.riding.forEach(b=>{if(b.lift) card(b.lift,b);});
     if(tracking&&!active.has(tracking.id)) stop();
     root.innerHTML='<div class="page"><h1>My rides</h1>'+Object.entries(sections).map(([title,items])=>
       `<h2>${title}</h2>${items.join('')||'<p class="mut">No rides yet.</p>'}`).join('')+'</div>';
@@ -382,17 +475,25 @@ function trips(root,signal) {
     if(action==='rate'){
       const stars=prompt('Rate this ride from 1 to 5');
       if(!stars) return;
-      if(!/^[1-5]$/.test(stars)) return toast('Choose 1 to 5 stars');
+      if(!/^[1-5]$/.test(stars)) return toast('Choose 1 to 5 stars.', 'error');
       request=supabase.from('ratings').insert({booking_id:booking,stars:+stars});
     } else request=supabase.rpc('ride_action',{p_lift:id,p_action:action,p_booking:booking||null});
     busy=true;btn.disabled=true;
     const {error}=await request;
     busy=false;
     if(signal.aborted) return;
-    if(error) fail(error); else toast('Done');
+    if(error) fail(error, null, action);
+    else {
+      const result = {
+        rate: 'Rating submitted.', accepted: 'Passenger confirmed.', rejected: 'Request declined.',
+        completed: 'Ride completed.', cancelled: booking ? 'Booking cancelled.' : 'Ride cancelled.'
+      };
+      toast(result[action] || 'Changes saved.', 'success');
+    }
     draw();
   };
-  const timer=setInterval(()=>{if(!busy && !document.hidden) draw();},15000);
+  window.addEventListener('online',()=>{if(!busy) draw();},{signal});
+  const timer=setInterval(()=>{if(!busy && navigator.onLine && !document.hidden) draw();},15000);
   signal.addEventListener('abort',()=>{clearInterval(timer);read?.abort();stop();},{once:true});
   draw();
 }
@@ -402,26 +503,123 @@ const routes = { '': home, auth: authView, offer, trips, vehicles }, priv = new 
 function nav() {
   const k = location.hash.replace(/^#\/?/, '');
   const a = (h, t) => `<a href="#/${h}" class="${k === h ? 'on' : ''}">${t}</a>`;
-  $('#nav').innerHTML = a('', 'Search') + (user ? a('offer', 'Offer a ride') + a('trips', 'My rides') + a('vehicles', 'Vehicles') + '<a href="#" id="out">Log out</a>' : a('auth', 'Log in'));
-  $('#out')?.addEventListener('click', async e => { e.preventDefault(); await supabase.auth.signOut(); });
+  $('#nav').innerHTML = a('', 'Search') + (user ? a('offer', 'Offer a ride') + a('trips', 'My rides') + '<a href="#/messages" id="inbox">Messages <span data-unread="all" hidden></span></a>' + a('vehicles', 'Vehicles') + '<a href="#" id="out">Log out</a>' : a('auth', 'Log in'));
+  chat.session(user?.id);
+  $('#inbox')?.addEventListener('click', e=>{e.preventDefault();chat.open();});
+  $('#out')?.addEventListener('click', async e => {
+    e.preventDefault();
+    await chat.disablePush();
+    const {error}=await supabase.auth.signOut();
+    if (error) fail(error);
+    else toast('You’re logged out.', 'success');
+  });
 }
 let view;
 async function route() {
+  if(access!=='ready') return;
   view?.abort();
   view=new AbortController();
   const {signal}=view;
   cleanup?.(); cleanup = null; app.onclick = null;
   const k = location.hash.replace(/^#\/?/, '');
-  if (priv.has(k) && !user) { location.hash = '#/auth'; return; }
+  if(k==='messages'&&user) {
+    history.replaceState(null,'','#/trips');
+    await route();
+    if(user) chat.open();
+    return;
+  }
+  if ((priv.has(k)||k==='messages') && !user) { location.hash = '#/auth'; return; }
   nav(); app.innerHTML = '<p class="pad mut">Loading…</p>';
   try { const dispose=await (routes[k] ?? home)(app,signal); if(signal.aborted) dispose?.(); else cleanup=dispose; } catch (e) { if(!signal.aborted) fail(e); }
 }
-(async () => {
-  user = (await supabase.auth.getSession()).data.session?.user ?? null;
-  const r = await supabase.from('locations').select('id,locality_name,coordinates').order('locality_name');
-  if (r.error) fail(r.error);
-  locs = (r.data ?? []).map(l => ({ ...l, pos: parsePoint(l.coordinates) })).filter(l => l.pos).sort((a, b) => a.locality_name.localeCompare(b.locality_name, 'mt'));
-  locs.forEach(l => loc[l.id] = l);
-  supabase.auth.onAuthStateChange((_e, s) => { const u = s?.user ?? null; if (u?.id !== user?.id) { user = u; setTimeout(route, 0); } });
-  addEventListener('hashchange', route); route();
-})();
+// Check the server's status before mounting any signed-in screen, including restored sessions.
+let access='checking', generation=0, validating=false, checkingUser;
+function clearSessionView(state) {
+  access=state;
+  document.body.dataset.access=state;
+  user=null;
+  view?.abort();
+  cleanup?.();
+  cleanup=null;
+  chat.session(undefined);
+  dismissToast();
+  $('#nav').replaceChildren();
+  app.onclick=null;
+  app.replaceChildren();
+}
+function blockAccount() {
+  generation++;
+  clearSessionView('blocked');
+  app.innerHTML='<h1 class="card narrow" role="alert" lang="es">Cuenta bloqueada</h1>';
+  // Keep the notice in place even when Supabase emits SIGNED_OUT.
+  void supabase.auth.signOut({scope:'global'}).catch(()=>{});
+}
+function cannotVerify() {
+  clearSessionView('unavailable');
+  app.innerHTML='<section class="card narrow"><p>Unable to verify access. Check your connection.</p><button class="btn">Retry</button></section>';
+  $('button',app).onclick=()=>location.reload();
+}
+async function setSession(next,message) {
+  if(access==='blocked') return;
+  if(access==='checking' && next && checkingUser===next.id) return;
+  if(access==='ready' && next?.id===user?.id) return;
+  const current=++generation;
+  checkingUser=next?.id;
+  clearSessionView('checking');
+  if(next) {
+    const {data,error}=await supabase.rpc('account_access');
+    if(current!==generation) return;
+    if(error || typeof data!=='boolean') return cannotVerify();
+    if(!data) return blockAccount();
+  }
+  if(!locs.length){
+    const r=await supabase.from('locations').select('id,locality_name,coordinates').order('locality_name');
+    if(current!==generation) return;
+    if(r.error) return cannotVerify();
+    locs=r.data.map(l=>({...l,pos:parsePoint(l.coordinates)})).filter(l=>l.pos)
+      .sort((a,b)=>a.locality_name.localeCompare(b.locality_name,'mt'));
+    locs.forEach(l=>loc[l.id]=l);
+  }
+  user=next??null;
+  access='ready';
+  document.body.dataset.access=access;
+  if(user && location.hash==='#/auth') history.replaceState(null,'','#/');
+  if(message) toast(message,'success');
+  route();
+}
+async function verifyAccess(){
+  if(validating||!user||access!=='ready'||document.hidden||!navigator.onLine) return;
+  const current=generation;
+  validating=true;
+  try {
+    const {data,error}=await supabase.rpc('account_access');
+    if(current!==generation||!navigator.onLine) return;
+    if(error || typeof data!=='boolean') return cannotVerify();
+    if(!data) blockAccount();
+  } finally {validating=false;}
+}
+const offline=$('#offline');
+function connection(){
+  offline.hidden=navigator.onLine;
+  if(!offline.hidden) offline.textContent='Offline. Updates are paused. Check your ride before retrying an action.';
+  else if(access==='unavailable') location.reload();
+  else verifyAccess();
+}
+window.addEventListener('offline',connection);
+window.addEventListener('online',connection);
+document.addEventListener('visibilitychange',verifyAccess);
+window.addEventListener('focus',verifyAccess);
+setInterval(verifyAccess,15000);
+if(!navigator.onLine) connection();
+addEventListener('hashchange',route);
+supabase.auth.onAuthStateChange((event,session)=>{
+  if(event==='INITIAL_SESSION') return;
+  // Defer all Supabase calls until the Auth callback has released its lock.
+  setTimeout(()=>{
+    if(event==='TOKEN_REFRESHED' && session?.user.id===user?.id) verifyAccess();
+    else if(event==='SIGNED_OUT') setSession(null,'You’re logged out.');
+    else if(session?.user.id!==user?.id) setSession(session?.user);
+  },0);
+});
+const initial=await supabase.auth.getSession();
+if(generation===0) await setSession(initial.data.session?.user);
