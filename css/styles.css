@@ -57,18 +57,17 @@ input[type=date],input[type=time],select{-webkit-appearance:none;appearance:none
 .lift.history{filter:grayscale(1);background:var(--bg);color:var(--mut)}
 /* Ride details and clock changes */
 .clock-note{border-left:4px solid var(--bus);padding:.5rem .75rem;background:var(--bg);font-size:.92rem}
-#fold[hidden],.chat [hidden],[data-unread][hidden]{display:none}
+#fold[hidden],.chat [hidden],[data-unread][hidden],.review-list [hidden]{display:none}
 .ride-details{border-top:1px solid var(--line);padding-top:.6rem}
 .ride-details summary{cursor:pointer;color:var(--sea);font-weight:700}
 .driver-info{display:flex;align-items:center;justify-content:space-between;gap:.6rem;flex-wrap:wrap;margin:.6rem 0}
-.driver-rating{background:#fff1c2;color:#644200;border-radius:12px;padding:.4rem .8rem;font-weight:700}
 [data-unread]{display:inline-block;background:var(--bus);color:#10222b;min-width:1.35rem;text-align:center;border-radius:1rem;padding:0 .25rem;font-size:.8rem}
 .chat{border:0;padding:0;border-radius:20px;box-shadow:0 12px 50px #10222b55;background:var(--card);color:var(--ink);width:min(94vw,480px);max-width:100%;max-height:92dvh;overflow:hidden}
 .chat[open]{display:flex;flex-direction:column}
 .chat::backdrop{background:#10222b8c}
 .chat-head{display:flex;align-items:center;gap:.5rem;background:#0b2a33;color:white;padding:.65rem 1rem}
 .chat-head h2{flex:1;font-size:1.25rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.chat-head button,.composer [data-mark]{background:none;border:0;cursor:pointer;color:inherit;font:inherit}
+.chat-head button,.chat [data-mark]{background:none;border:0;cursor:pointer;color:inherit;font:inherit}
 .chat-head button{font-size:1.5rem;min-width:2.4rem;min-height:2.4rem}
 .chat-content{display:flex;flex-direction:column;min-height:0}
 .chat-list,.chat-scroll{overflow:auto;overscroll-behavior:contain}
@@ -86,12 +85,11 @@ input[type=date],input[type=time],select{-webkit-appearance:none;appearance:none
 .bubble small{display:block;font-size:.75rem;opacity:.86;margin-top:.25rem}
 .bubble .new{margin-left:.5rem;color:var(--sea)}
 .composer{grid-template-columns:1fr auto}
-.composer small,.composer [data-mark]{grid-column:1/-1}
-.composer [data-mark]{font-size:.82rem;text-decoration:underline;color:var(--sea)}
+.composer small,.chat [data-mark]{grid-column:1/-1}
+.chat [data-mark]{font-size:.82rem;text-decoration:underline;color:var(--sea)}
 @media(max-width:640px){
- .top:has(#inbox){flex-direction:column;align-items:start;gap:.35rem;padding:.45rem .7rem}
- nav:has(#inbox){max-width:100%;gap:.15rem}
- nav:has(#inbox) a{padding:.3rem .55rem;font-size:.88rem}
+ .top{gap:.35rem;padding:.45rem .7rem}
+ .brand{font-size:clamp(1.05rem,6vw,1.5rem)}
  .car{flex-wrap:wrap}
 }
 
@@ -130,6 +128,39 @@ body[data-access="checking"] > :not(main),
 body[data-access="unavailable"] > :not(main){display:none!important}
 body[data-access="blocked"] main{min-height:100dvh;display:grid;place-items:center;padding:1rem}
 body[data-access="blocked"] h1{text-align:center;font-size:1.55rem}
-.rating-breakdown{margin-top:.45rem;display:grid;gap:.12rem}
-.rating-breakdown label{display:grid;grid-template-columns:2.1rem minmax(4rem,1fr) 2rem;align-items:center;font-size:.82rem;gap:.25rem}
-.rating-breakdown meter{width:100%;accent-color:var(--ink)}
+#nav{position:relative}
+#menu-toggle{display:flex;align-items:center;gap:.45rem;background:#ffffff10;color:#fff;border:1px solid #ffffff44;padding:.55rem .8rem;border-radius:12px;font:inherit;font-weight:700;cursor:pointer}
+#menu-toggle:hover,#menu-toggle[aria-expanded=true]{background:#ffffff24}
+#menu-links:not([hidden]){position:absolute;top:calc(100% + .65rem);right:0;width:min(15rem,90vw);max-height:calc(100dvh - 5rem);overflow:auto;display:grid;gap:.16rem;padding:.45rem;border-radius:16px;background:#0b2a33;box-shadow:0 12px 30px #001c2440}
+#menu-links a{border-radius:11px;font-size:1rem;padding:.65rem .85rem}
+.chat-locked{padding:.8rem;margin:0;text-align:center;color:var(--mut);background:var(--card);font-weight:600}
+.chat button[data-mark]{color:var(--sea);padding:.35rem .7rem .75rem;align-self:center}
+.profile-page{max-width:620px;margin-inline:auto;display:grid;gap:1.2rem}
+.profile-page h1{margin-bottom:0}
+.profile-page #out{justify-self:start}
+.portrait{display:grid;place-items:center;grid-template:100% / 100%;width:100%;overflow:hidden;border-radius:50%;background:#daebfa;color:#063a70;aspect-ratio:1;font-weight:700}
+.portrait img{width:100%;height:100%;object-fit:cover}
+.portrait-preview{margin:auto;width:116px;font-size:2.5rem}
+.photo-status{font-size:.92rem;color:var(--mut)}
+.review-dialog{background:var(--card);color:var(--ink);border:0;border-radius:20px;padding:1.4rem;width:min(440px,93vw)}
+.review-dialog::backdrop{background:#10222b88}
+.review-dialog textarea{min-height:110px}
+.driver-info .review-list{width:100%}
+.review-list{overflow-wrap:anywhere;min-width:0}
+.review-card{padding:1.2rem clamp(.8rem,3vw,1.4rem);color:#071b39;background:#fff;line-height:1.35}
+.review-card:first-child{border-start-start-radius:15px;border-start-end-radius:15px}
+.review-card:last-of-type{border-end-start-radius:15px;border-end-end-radius:15px}
+.review-card+.review-card{border-top:1px solid #e2e8f0}
+.review-person{display:flex;align-items:center;gap:.9rem;color:inherit;text-decoration:none}
+.review-person strong,.review-card h3{font:750 1.075rem/1.35 Figtree,system-ui,sans-serif;letter-spacing:-.02em}
+.review-avatar{position:relative;flex:0 0 3.5rem}
+.review-avatar .portrait{padding:2px;border:2px solid #0765d7;background:#fff}
+.review-avatar img{border-radius:50%}
+.trip-badge{position:absolute;right:0;bottom:-1px;width:40%;height:40%;color:#0765d7}
+.review-arrow{width:.75rem;flex-shrink:0;margin-left:auto;margin-right:.65rem;color:#596b87}
+.review-card h3{margin:1.55rem 0 .22rem}
+.review-card p,.review-card small{color:#566885;font-weight:500}
+.review-card p{margin:0;white-space:pre-line;font-size:1.05rem}
+.review-card p:empty{display:none}
+.review-card small{display:block;margin-top:.85rem;font-size:.95rem}
+.review-list button{margin-top:.7rem}

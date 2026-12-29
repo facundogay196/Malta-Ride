@@ -5,6 +5,7 @@ insert into auth.users default values returning id as driver \gset
 insert into auth.users default values returning id as first \gset
 insert into auth.users default values returning id as second \gset
 insert into auth.users default values returning id as outsider \gset
+insert into private.portraits(person,jpeg) select id,decode('ffd8ff'||repeat('00',192)||'ffd9','hex') from profiles;
 select min(id::text) as origin,max(id::text) as dest from locations \gset
 set local role authenticated;
 set local app.uid=:'driver';
@@ -19,13 +20,14 @@ set local app.uid=:'driver';
 select ride_action(:'ride','accepted',:'seat1');
 select ride_action(:'ride','accepted',:'seat2');
 select 1/(jsonb_array_length(my_rides()#>'{driving,0,bookings}')=2)::int;
+select 1/((my_rides()#>>'{driving,0,meeting_point,pickup_note}')='Private')::int;
 select ride_gps(:'ride',35.8997,14.5146,5,clock_timestamp(),true);
 set local app.uid=:'outsider';
 do $$
 begin
  if exists(select from profiles where id<>auth.uid()) or exists(select from vehicles)
  or exists(select from meeting_points) or exists(select from bookings) or exists(select from lifts)
- or exists(select from ratings) or exists(select from reports) or exists(select from notifications)
+ or has_any_column_privilege('authenticated','public.ratings','select') or exists(select from reports) or exists(select from notifications)
  or exists(select from chat_inbox()) or exists(select from search_rides())
  or my_rides()<>'{"driving":[],"riding":[]}'::jsonb then raise exception 'Stranger read private data'; end if;
  if has_table_privilege('authenticated','public.vehicle_locations','select')
@@ -113,7 +115,7 @@ set local app.test_ride=:'ride';
 do $$
 begin
  if exists(select from profiles) or exists(select from bookings) or exists(select from search_rides())
-   or exists(select from chat_inbox()) or exists(select from driver_reputation(current_setting('app.test_ride')::uuid))
+   or exists(select from chat_inbox()) or exists(select from review_cards(current_setting('app.test_ride')::uuid))
    or my_rides()<>'{"driving":[],"riding":[]}'::jsonb then raise exception 'Suspension failed'; end if;
  begin
    perform ride_gps(current_setting('app.test_ride')::uuid,35.9,14.4,8,clock_timestamp());

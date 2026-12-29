@@ -11,14 +11,14 @@ El servidor crea PostgreSQL, Supabase Auth y PostgREST con claves aleatorias. Ca
 ## Pruebas
 
 - `node --test tests/*.test.mjs` comprueba la hora de Malta, los avisos y la separación de entornos.
-- Con el servidor local activo, `node tests/local-api.mjs` usa cuatro cuentas sintéticas para probar permisos, reservas, mensajes y proximidad en un viaje entre La Valeta y Sliema.
+- Con el servidor local activo, `node tests/local-api.mjs` usa cuatro cuentas sintéticas para probar perfiles, permisos, reservas, reseñas, chat en modo lectura y proximidad en un viaje entre La Valeta y Sliema.
 - [La prueba de navegador](tests/malta-browser.cjs) usa Chrome con Playwright, GPS de La Valeta, zona Europe/Malta y respuestas de API simuladas.
 - [La prueba de base de datos](tests/integration.py) crea dos contenedores temporales sin red. Valida los estados del viaje, las reglas de acceso, la última plaza, los tiempos internos de consulta, Cron y la restauración de una copia sintética cifrada. La clave vive solo durante la prueba. El resultado no certifica la recuperación del proyecto alojado.
 - [El flujo de integración](.github/workflows/integration.yml) contiene los comandos y dependencias. Se ejecuta en cada push, pull request o lanzamiento manual. No usa credenciales de producción ni publica la aplicación.
 
 ## Publicación y control
 
-Revisá la [lista de publicación](supabase/CHAT.md) antes de actualizar la web. La nueva interfaz requiere las funciones de búsqueda y de historial de la versión correspondiente de la base.
+Revisá la [lista de publicación](supabase/CHAT.md) antes de actualizar la web. La nueva interfaz requiere la migración de perfiles, reseñas y chat de solo lectura. El [filtro del chat](supabase/CHAT.md#filtro-del-chat) detalla los caracteres y palabras admitidos o rechazados.
 
 [El control de salud](scripts/health.sql) es de solo lectura y devuelve contadores agregados. Se ejecuta como parte de las pruebas locales. En producción es una consulta puntual para el administrador. No guardes claves administrativas en la web. Si hay tareas fallidas, revisá el historial de Cron. Una posición de más de dos minutos o un viaje vencido pueden indicar un retraso del programador. Los contadores desde el último reinicio de estadísticas se interpretan comparando dos mediciones.
 

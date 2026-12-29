@@ -36,10 +36,15 @@ const origin='http://127.0.0.1:5173',api='http://127.0.0.1:55321';
     await page.click('#sw');
     await page.fill('input[name=name]','Browser');
     await submit();
-    await page.waitForSelector('#inbox');
-    await page.waitForSelector('#lst article, #lst > .card > b');
+    await page.waitForSelector('#profile-form');
+    assert.ok(await page.locator('#out').isVisible());
+    assert.ok(await page.locator('#profile-form input[type=file]').evaluate(el=>el.required));
+    assert.ok(await page.locator('#menu-links').isHidden());
+    await page.click('#menu-toggle');
+    assert.equal(await page.locator('#nav #out').count(),0);
     await page.click('a[href="#/trips"]');
-    await page.waitForSelector('.page');
+    await page.waitForSelector('h1:text("My rides")');
+    await page.click('#menu-toggle');
     await page.click('#inbox');
     await page.waitForSelector('.chat-list');
     // Suspend just the new synthetic user in the local database while the chat is open.

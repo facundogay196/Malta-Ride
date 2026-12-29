@@ -4,15 +4,19 @@ set search_path=public,extensions;
 insert into auth.users default values returning id as driver \gset
 insert into auth.users default values returning id as rider \gset
 insert into auth.users default values returning id as other \gset
+insert into private.portraits(person,jpeg) select id,decode('ffd8ff'||repeat('00',192)||'ffd9','hex') from profiles;
 select min(id::text) as origin,max(id::text) as dest from locations \gset
 select gen_random_uuid() as ref \gset
+select 1/(private.first_name('  Ġorġ Borg')='Ġorġ' and private.first_name('María Pérez')='María'
+          and private.first_name('Daniel.Smith')='Daniel')::int;
+update profiles set display_name='Rider FamilyName' where id=:'rider';
 set local role authenticated;
 set local app.uid=:'driver';
 insert into vehicles(make,model,colour,registration,seat_capacity) values('Kia','Rio','white','ZZZ 222',2) returning id as car \gset
 select publish_ride(:'car',:'origin',:'dest',now()+interval '5 minutes',2,'Gate',null,35.9,14.4) as ride \gset
 select chat_device('https://fcm.googleapis.com/push/mock',repeat('A',87),repeat('B',22));
 set local app.uid=:'rider';
-select 1/(exists(select from driver_reputation(:'ride') where average_stars is null and rating_count=0))::int;
+select 1/(not exists(select from review_cards(p_lift=>:'ride')))::int;
 insert into bookings(lift_id) values(:'ride') returning id as booking \gset
 select chat_send(:'booking','I am by the café!',:'ref') as msg \gset
 select 1/(chat_send(:'booking','I am by the café!',:'ref')=:'msg')::int;
@@ -30,7 +34,10 @@ begin
  if has_column_privilege('authenticated','public.messages','body','insert')
     or has_table_privilege('authenticated','public.messages','select')
     or has_function_privilege('anon','public.chat_inbox()','execute')
-    or has_function_privilege('anon','public.driver_reputation(uuid)','execute')
+    or has_function_privilege('anon','public.review_cards(uuid,uuid,int)','execute')
+    or has_function_privilege('authenticated','public.driver_reputation(uuid)','execute')
+    or has_any_column_privilege('authenticated','public.ratings','select')
+    or has_table_privilege('authenticated','private.portraits','select')
     or has_function_privilege('authenticated','public.claim_chat_push(uuid)','execute')
     then raise exception 'Unexpected client permission'; end if;
 end $$;
@@ -77,7 +84,8 @@ select ride_gps(:'ride',35.9,14.4,8,clock_timestamp(),true);
 select chat_send(:'booking','Thank you',gen_random_uuid());
 set local app.uid=:'driver';
 select ride_action(:'ride','completed');
-select 1/(count(*)=0)::int from chat_page(:'booking');
+select 1/(count(*)=3)::int from chat_page(:'booking');
+select 1/(count(*)=1 and not bool_or(can_send))::int from chat_inbox();
 do $$
 begin
  begin
@@ -88,20 +96,19 @@ end $$;
 insert into ratings(booking_id,stars) values(:'booking',2);
 set local app.uid=:'rider';
 insert into ratings(booking_id,stars) values(:'booking',5);
-select 1/(count(*)=2 and count(distinct role)=2)::int from ratings;
-select 1/(not has_column_privilege('authenticated','public.ratings','reviewer_id','select')
-          and not has_column_privilege('authenticated','public.ratings','comment','select'))::int;
+select my_profile()->>'ref' rider_ref \gset
+select 1/(count(*)=1 and bool_and(verdict='Excellent'))::int from review_cards(p_lift=>:'ride');
 set local app.uid=:'driver';
-select 1/(count(*)=2 and sum(stars)=7)::int from ratings;
 select publish_ride(:'car',:'origin',:'dest',now()+interval '1 hour',2,'Gate',null,35.9,14.4) as next_ride \gset
 set local app.uid=:'other';
-select 1/(count(*)=0)::int from ratings;
-select 1/(exists(select from driver_reputation(:'next_ride') where average_stars=5 and rating_count=1
-          and stars_5_to_1=array[1,0,0,0,0]::bigint[]))::int;
+select 1/(count(*)=1 and bool_and(verdict='Excellent' and author='Rider'))::int from review_cards(p_lift=>:'next_ride');
+select 1/(count(*)=1 and bool_and(verdict='Fair'))::int from review_cards(p_ref=>:'rider_ref');
+select 1/(count(*)=0)::int from chat_page(:'booking');
 insert into bookings(lift_id) values(:'next_ride') returning id as last_booking \gset
 select chat_send(:'last_booking','Waiting here',gen_random_uuid()) as last_message \gset
 select ride_action(:'next_ride','cancelled',:'last_booking');
-select 1/(count(*)=0)::int from chat_page(:'last_booking');
+select 1/(count(*)=1)::int from chat_page(:'last_booking');
+select 1/(count(*)=1 and not bool_or(can_send))::int from chat_inbox();
 reset role;
 select id as last_job from public.chat_push_jobs where message_id=:'last_message' \gset
 set local role service_role;

@@ -1,4 +1,5 @@
 import { fmt } from './malta.mjs';
+import { firstName } from './profile.mjs';
 
 const escape = (s) =>
   String(s ?? '').replace(
@@ -95,10 +96,10 @@ export function createChat({ supabase, url, name, toast, phoneAlerts=false }) {
   function showInbox() {
     const items = inbox.map((row) =>
       `<button type="button" class="chat-row" data-chat="${row.booking_id}">
-      <strong>${escape(row.peer)} · ${row.peer_role}</strong>
+      <strong>${escape(firstName(row.peer))} · ${row.peer_role}</strong>
       <span data-unread="${row.booking_id}" hidden></span>
       <span>${escape(name(row.origin_id))} → ${escape(name(row.destination_id))}</span>
-      <small class="mut">${fmt(row.departure_at)}</small></button>`
+      <small class="mut">${fmt(row.departure_at)}${row.can_send?'':' · Read only'}</small></button>`
     ).join('');
     const content = el('.chat-content');
     if (!el('.chat-list')) {
@@ -109,7 +110,7 @@ export function createChat({ supabase, url, name, toast, phoneAlerts=false }) {
       pushButton();
     }
     const list = el('.chat-list');
-    const html = items || '<p class="mut">No open chats. Request a seat to start a conversation.</p>';
+    const html = items || '<p class="mut">No chats yet. Request a seat to start a conversation.</p>';
     if (list.dataset.version !== html) {
       list.innerHTML = html;
       list.dataset.version = html;
@@ -152,6 +153,7 @@ export function createChat({ supabase, url, name, toast, phoneAlerts=false }) {
         return;
       }
       if (!thread) mount(row);
+      if (thread.writable && !row.can_send) lockThread(thread);
       await loadMessages(thread);
     } finally {
       if (!task.signal.aborted) {
@@ -164,8 +166,17 @@ export function createChat({ supabase, url, name, toast, phoneAlerts=false }) {
     }
   }
 
+  function lockThread(state) {
+    state.writable=false;
+    state.retry=null;
+    const notice=document.createElement('p');
+    notice.className='chat-locked';
+    notice.textContent='This conversation is read only.';
+    el('.composer')?.replaceWith(notice);
+    el('.chat-status').textContent='';
+  }
   function mount(row) {
-    el('#chat-title').textContent = row.peer || row.peer_role;
+    el('#chat-title').textContent = firstName(row.peer);
     el('.chat-content').innerHTML = `<div class="chat-route">
       <strong>${escape(name(row.origin_id))} → ${escape(name(row.destination_id))}</strong>
       <small>${fmt(row.departure_at)}</small></div>
@@ -177,10 +188,11 @@ export function createChat({ supabase, url, name, toast, phoneAlerts=false }) {
         <small class="mut" id="chat-help">Private chat with your ${row.peer_role.toLowerCase()}. Text only. No numbers or links.</small>
         <input aria-label="Message" aria-describedby="chat-help" autocomplete="off" placeholder="Write a message" maxlength="2000" required>
         <button class="btn" type="submit">Send</button>
-        <button type="button" data-mark hidden>Mark last received message as unread</button>
-      </form>`;
+      </form>
+      <button type="button" data-mark hidden>Mark last received message as unread</button>`;
     const state = thread = {
       id: row.booking_id,
+      writable: row.can_send===true,
       log: el('.bubbles'),
       scroll: el('.chat-scroll'),
       items: new Map(),
@@ -199,8 +211,9 @@ export function createChat({ supabase, url, name, toast, phoneAlerts=false }) {
     }, { root: state.scroll });
     el('form').onsubmit = (e) => {
       e.preventDefault();
-      send(state);
+      if(state.writable) send(state);
     };
+    if(!state.writable) lockThread(state);
     el('[data-older]').onclick = () => loadMessages(state, true);
     el('[data-mark]').onclick = async () => {
       if (!state.lastReceived) return;
@@ -297,7 +310,7 @@ export function createChat({ supabase, url, name, toast, phoneAlerts=false }) {
     }
     const initial = !state.items.size;
     if (initial || older) el('[data-older]').hidden = data.length < 50;
-    if (initial) log.textContent = data.length ? '' : 'Start the conversation.';
+    if (initial) log.textContent = data.length || !state.writable ? '' : 'Start the conversation.';
     for (const m of older ? data : data.reverse()) {
       const item = state.items.get(m.id);
       if (!item) append(state, m, older);
@@ -330,9 +343,10 @@ export function createChat({ supabase, url, name, toast, phoneAlerts=false }) {
       p_text: text,
       p_ref: state.retry.ref,
     });
-    if (thread !== state) return;
+    if (thread !== state || !state.writable) return;
     button.disabled = false;
     if (error) {
+      if(error.code==='42501'){refresh();return;}
       el('.chat-status').textContent = error.code === '22023'
         ? textRule
         : error.code === 'P0001'

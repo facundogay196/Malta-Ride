@@ -128,7 +128,7 @@ def restore(db):
         assert sql(db,snapshot)==restored
         # Compare actual synthetic rows in memory, including policy definitions.
         compare = "\n".join(f"select to_jsonb(t) from {table} t order by 1;" for table in
-             ["auth.users","profiles","lifts","bookings","vehicles","locations","meeting_points","messages","pg_policies"])
+             ["auth.users","profiles","private.portraits","lifts","bookings","vehicles","locations","meeting_points","messages","pg_policies"])
         if sql(db,compare)!=sql(target,compare):
             raise AssertionError("Restored data or access rules differ")
         assert sql(target,"set role authenticated; set app.uid='10000000-0000-0000-0000-000000000004'; select count(*) from profiles; select count(*) from vehicles; select count(*) from search_rides();")=="1\n0\n21"
@@ -146,6 +146,8 @@ with cluster() as db:
         checks=sql(db,script(path))
         if path.name.endswith('_chat_and_account_privacy.sql'):
             assert checks=='t|t|t|t|t|t',checks
+        if path.name.endswith('_profiles_reviews_readonly_chat.sql'):
+            assert checks=='t|t|t|t',checks
     print('Release checks OK. No push extension installed.',flush=True)
     assert sql(db,"select to_regclass('public.chat_push_jobs') is null")=='t'
     # Also test the optional prototype separately, only on the disposable cluster.

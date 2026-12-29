@@ -1,5 +1,6 @@
 set search_path=public,extensions;
 insert into auth.users(id) select ('10000000-0000-0000-0000-'||lpad(i::text,12,'0'))::uuid from generate_series(1,4) i;
+insert into private.portraits(person,jpeg) select id,decode('ffd8ff'||repeat('00',192)||'ffd9','hex') from profiles;
 select min(id::text) as origin,max(id::text) as dest from locations \gset
 set app.uid='10000000-0000-0000-0000-000000000001';
 insert into vehicles(make,model,colour,registration,seat_capacity) values('Kia','Rio','white','ZZZ 444',2) returning id as car \gset

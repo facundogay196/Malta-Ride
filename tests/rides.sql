@@ -4,6 +4,7 @@ set search_path=public,extensions;
 insert into auth.users default values returning id as driver \gset
 insert into auth.users default values returning id as rider \gset
 insert into auth.users default values returning id as waiting \gset
+insert into private.portraits(person,jpeg) select id,decode('ffd8ff'||repeat('00',192)||'ffd9','hex') from profiles;
 select min(id::text) as origin,max(id::text) as dest from locations \gset
 set local role authenticated;
 set local app.uid=:'driver';

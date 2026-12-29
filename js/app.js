@@ -4,6 +4,7 @@ import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js
 const L = window.L, $ = (s, r = document) => r.querySelector(s), app = $('#app');
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 import { fmt, day, nextDay, instants, clockChange } from './malta.mjs';
+import {firstName, profileView, showReviews, reviewForm} from './profile.mjs';
 import { createChat } from './chat.mjs';
 function clockNotice(instant) {
   const message = clockChange(day(new Date(instant)));
@@ -39,7 +40,7 @@ const baseMap = (el, c = [35.92, 14.43], z = 10) => {
 };
 
 /* ---------- Estado ---------- */
-let user = null, locs = [], loc = {}, cleanup;
+let profile=null, user = null, locs = [], loc = {}, cleanup;
 const name = id => loc[id]?.locality_name ?? '—';
 const chat = createChat({supabase, url:SUPABASE_URL, name, toast});
 const opts = (ph, sel) => `<option value="">${ph}</option>` + ['Malta', 'Gozo and Comino'].map(g =>
@@ -139,49 +140,24 @@ async function home(root, signal) {
       <article class="card lift">
         <div class="row"><span class="when">${fmt(l.departure_at)}</span><span class="tag ${l.remaining > 0 ? 'ok' : 'no'}">${availability(l.remaining)}</span></div>
         <div class="route">${esc(name(l.origin_id))}<i>→</i>${esc(name(l.destination_id))}</div>
-        <div class="row"><span class="mut">Driver: ${esc(l.driver_name)}</span>
+        <div class="row"><span class="mut">Driver: ${esc(firstName(l.driver_name))}</span>
           ${l.own ? '<span class="tag">Your ride</span>' : l.booking_id ? tag(l.booking_status)+chat.button(l.booking_id) : l.remaining > 0 ? `<button class="btn sm" data-book="${l.id}">Request seat</button>` : ''}</div>
         ${clockNotice(l.departure_at)}
         <details class="ride-details" data-ride="${l.id}">
           <summary>Ride details</summary>
           <div class="driver-info">
-            <div><small class="mut">Driver</small><br><b>${esc(l.driver_name)}</b></div>
-            <div class="driver-rating" role="status">Loading rating…</div>
+            <div><small class="mut">Driver</small><br><b>${esc(firstName(l.driver_name))}</b></div>
+            <div class="review-list" aria-live="polite"></div>
           </div>
           <small class="mut">One seat per passenger. The meeting point is shared after confirmation.</small>
         </details>
       </article>`).join('') : '<div class="card"><b>No rides match those filters.</b><p class="mut">Heading that way? Offer your ride and fill your empty seats.</p><a class="btn" href="#/offer">Offer a ride</a></div>';
   }
-  lst.addEventListener('toggle', async event => {
+  lst.addEventListener('toggle',event=>{
     const details=event.target;
-    if (!details.matches('details[open]') || !user || details.dataset.loading) return;
-    details.dataset.loading='true';
-    const rating=$('.driver-rating',details);
-    const {data,error}=await supabase.rpc('driver_reputation',{p_lift:details.dataset.ride})
-      .abortSignal(search.signal);
-    if (!details.isConnected || signal.aborted) return;
-    delete details.dataset.loading;
-    const review=data?.[0];
-    if (error || !review) {
-      rating.textContent='Driver rating unavailable. Reopen to retry.';
-    } else if (!Number(review.rating_count)) {
-      rating.textContent='No driver ratings yet';
-    } else {
-      const n=Number(review.rating_count);
-      rating.textContent=`★ ${Number(review.average_stars).toFixed(1)} / 5 · ${n} ${n===1?'rating':'ratings'} as driver`;
-      if(Array.isArray(review.stars_5_to_1)){
-        const breakdown=document.createElement('div');
-        breakdown.className='rating-breakdown';
-        review.stars_5_to_1.forEach((value,i)=>{
-          const row=document.createElement('label'),bar=document.createElement('meter');
-          bar.max=n;
-          bar.value=Number(value);
-          row.append(`${5-i} ★`,bar,String(bar.value));
-          breakdown.append(row);
-        });
-        rating.append(breakdown);
-      }
-    }
+    if(!details.matches('details[open]')||!user||details.dataset.loaded) return;
+    details.dataset.loaded='true';
+    showReviews($('.review-list',details),supabase,{p_lift:details.dataset.ride},search.signal);
   },true);
   pager.onclick=async event=>{
     if(event.target.matches('[data-next]')&&next) cursors.push(next);
@@ -193,7 +169,7 @@ async function home(root, signal) {
   window.addEventListener('online',()=>load(false),{signal});
   sf.onsubmit = e => { e.preventDefault(); load(); };
   root.onclick = async e => {
-    const b = e.target.closest('[data-book]'); if (!b) return; b.disabled = true;
+    const b = e.target.closest('[data-book]'); if (!b || !hasPhoto()) return; b.disabled = true;
     const { error } = await supabase.from('bookings').insert({ lift_id: b.dataset.book });
     if(signal.aborted) return;
     if (error) fail(error, null, 'booking'); else toast('Request sent. The driver needs to accept it.', 'success');
@@ -212,7 +188,7 @@ function authView(root) {
     const s = mode === 'signup';
     root.innerHTML = `<form class="card narrow stack" id="af"><h2>${s ? 'Sign up' : 'Log in'}</h2>
       <button type="button" class="btn ghost" id="gg">Continue with <span class="goog"><i>G</i><i>o</i><i>o</i><i>g</i><i>l</i><i>e</i></span></button><p class="mut" style="margin:0;text-align:center">or use your email</p>
-      ${s ? '<label>Name<input name="name" required maxlength="80" autocomplete="name"></label>' : ''}
+      ${s ? '<label>First name<input name="name" required maxlength="40" autocomplete="given-name"></label>' : ''}
       <label>Email<input name="email" type="email" required autocomplete="email"></label>
       <label>Password<input name="password" type="password" minlength="6" required autocomplete="${s ? 'new' : 'current'}-password"></label>
       <button class="btn">${s ? 'Sign up' : 'Log in'}</button>
@@ -221,7 +197,7 @@ function authView(root) {
     $('#gg').onclick = async () => { const { error } = await supabase.auth.signInWithOAuth({ provider: 'google', options: { redirectTo: location.origin + location.pathname } }); if (error) fail(error); };
     $('#af').onsubmit = async e => {
       e.preventDefault(); const form = e.target, f = Object.fromEntries(new FormData(form));
-      const r = s ? await supabase.auth.signUp({ email: f.email, password: f.password, options: { data: { display_name: f.name } } })
+      const r = s ? await supabase.auth.signUp({ email: f.email, password: f.password, options: { data: { display_name: firstName(f.name) } } })
                   : await supabase.auth.signInWithPassword({ email: f.email, password: f.password });
       if (r.error?.code==='user_banned') return blockAccount();
       if (r.error) return form.isConnected && fail(r.error, form);
@@ -274,6 +250,7 @@ async function vehicles(root, signal) {
 
 /* ---------- 4. OFRECER VIAJE ---------- */
 async function offer(root, signal) {
+  if(!hasPhoto()) return;
   const { data: vs, error } = await supabase.from('vehicles').select('id,make,model,colour,seat_capacity').eq('owner_id', user.id).eq('status', 'active').abortSignal(signal); if(signal.aborted) return; if (error) return fail(error);
   if (!vs.length) { root.innerHTML = '<div class="card narrow"><h2>Add a vehicle first</h2><p class="mut">Rides are offered with one of your vehicles.</p><a class="btn" href="#/vehicles">Add a vehicle</a></div>'; return; }
   root.innerHTML = `<div class="page"><h1>Offer a ride</h1><form id="of" class="card stack narrow" style="margin:0">
@@ -400,14 +377,9 @@ function trips(root,signal) {
     read?.abort();
     read=new AbortController();
     const current=read.signal;
-    const [rides,ratings]=await Promise.all([
-      supabase.rpc('my_rides'),
-      supabase.from('ratings').select('booking_id,role,stars')
-    ].map(q=>q.abortSignal(current)));
+    const rides=await supabase.rpc('my_rides').abortSignal(current);
     if(current.aborted) return;
-    const error=rides.error||ratings.error;
-    if(error){fail(error);return;}
-    const scores=new Map(ratings.data.map(r=>[r.booking_id+':'+r.role,Number(r.stars)]));
+    if(rides.error){fail(rides.error);return;}
     const sections={Driving:[],Riding:[],History:[]};
     const active=new Set();
     function card(l,b){
@@ -419,28 +391,32 @@ function trips(root,signal) {
       const button=(action,label,booking='',disabled=false)=>`<button class="btn sm ${action==='cancelled'?'bad':''}" data-action="${action}" data-booking="${booking}" ${disabled?'disabled':''}>${label}</button>`;
       const rating=k=>{
         if(!['completed','archived'].includes(k.status)||!l.ended_at) return '';
-        const given=scores.get(k.id+(driving?':passenger':':driver'));
-        const received=scores.get(k.id+(driving?':driver':':passenger'));
-        const summary=[given&&`You gave ${given} ★`,received&&`You received ${received} ★`].filter(Boolean).join(' · ');
-        const canRate=k.status==='completed'&&!given&&Date.now()<Date.parse(l.ended_at)+72*3600000;
-        return (summary?`<small>${summary}</small>`:'')+(canRate?button('rate','Rate',k.id):'');
+        return k.status==='completed'&&!k.rated&&Date.now()<Date.parse(l.ended_at)+72*3600000
+          ?button('rate','Rate',k.id):'';
       };
+      const peer=p=>p?.ref
+        ? `<a href="#/reviews/${encodeURIComponent(p.ref)}">${esc(firstName(p.display_name))}</a>`
+        : esc(firstName(p?.display_name));
       let details='';
       if(driving){
         if(!history) details+=`<span>${availability(l.seats-confirmed)} · ${l.seats} offered</span>`;
         for(const k of l.bookings){
-          if(!future&&k.status==='pending') continue;
-          details+=`<div class="row"><span>${esc(k.passenger?.display_name)} ${history?'':tag(k.status)}</span>
-            <span class="acts">${!history&&(k.status==='accepted'||(future&&k.status==='pending'))?chat.button(k.id):''}${future&&k.status==='pending'?button('accepted','Accept',k.id,confirmed>=l.seats)+button('rejected','Decline',k.id):rating(k)}</span></div>`;
+          if(!future&&k.status==='pending'&&!k.has_chat) continue;
+          details+=`<div class="row"><span>${peer(k.passenger)} ${history?'':tag(k.status)}</span>
+            <span class="acts">${k.has_chat?chat.button(k.id):''}${future&&k.status==='pending'?button('accepted','Accept',k.id,confirmed>=l.seats)+button('rejected','Decline',k.id):rating(k)}</span></div>`;
         }
       } else {
-        details+=`<div>Driver · ${esc(l.driver?.display_name)} ${rating(b)}</div>`;
-        if(!history) details+=`<div>${chat.button(b.id)}</div>`;
+        details+=`<div>Driver · ${peer(l.driver)} ${rating(b)}</div>`;
+        if(b.has_chat) details+=`<div>${chat.button(b.id)}</div>`;
         if(confirmed&&!history){
-          const v=l.vehicle,m=l.meeting_point,p=parsePoint(m?.coordinates);
+          const v=l.vehicle;
           if(v) details+=`<div class="car">${carIcon(v)} ${esc(v.make)} ${esc(v.model)} ${colourChip(v.colour)} <span class="plate">${esc(v.registration)}</span></div>`;
-          if(m) details+=`<div>📍 ${esc(m.label)} ${esc(m.pickup_note)} ${p?`<a target="_blank" rel="noopener" href="https://www.openstreetmap.org/?mlat=${p.lat}&mlon=${p.lng}">Map</a>`:''}</div>`;
         }
+      }
+      const m=l.meeting_point,point=parsePoint(m?.coordinates);
+      if(m&&(driving||(confirmed&&!history))){
+        details+=`<div class="row"><span>📍 ${esc(m.label)} ${esc(m.pickup_note)}</span>
+          ${point?`<a class="btn ghost sm" target="_blank" rel="noopener noreferrer" href="https://www.openstreetmap.org/?mlat=${Number(point.lat)}&mlon=${Number(point.lng)}#map=18/${Number(point.lat)}/${Number(point.lng)}">View meeting point</a>`:''}</div>`;
       }
       if(!history&&confirmed&&(running||delta<=900000)){
         active.add(l.id);
@@ -473,10 +449,12 @@ function trips(root,signal) {
     if(['completed','cancelled'].includes(action)&&!confirm(btn.textContent+'?')) return;
     let request;
     if(action==='rate'){
-      const stars=prompt('Rate this ride from 1 to 5');
-      if(!stars) return;
-      if(!/^[1-5]$/.test(stars)) return toast('Choose 1 to 5 stars.', 'error');
-      request=supabase.from('ratings').insert({booking_id:booking,stars:+stars});
+      if(!hasPhoto()) return;
+      busy=true;
+      const review=await reviewForm(signal);
+      busy=false;
+      if(signal.aborted||!review) return;
+      request=supabase.from('ratings').insert({booking_id:booking,...review});
     } else request=supabase.rpc('ride_action',{p_lift:id,p_action:action,p_booking:booking||null});
     busy=true;btn.disabled=true;
     const {error}=await request;
@@ -499,20 +477,63 @@ function trips(root,signal) {
 }
 
 /* ---------- Router, navegación y arranque ---------- */
-const routes = { '': home, auth: authView, offer, trips, vehicles }, priv = new Set(['offer', 'trips', 'vehicles']);
+function hasPhoto(){
+  if(profile?.photo) return true;
+  location.hash='#/profile';
+  toast('Add your profile photo to continue.','info');
+  return false;
+}
+async function logout(){
+  await chat.disablePush();
+  const {error}=await supabase.auth.signOut();
+  if(error) fail(error);
+}
+function profilePage(root,signal){
+  profileView(root,signal,{profile,supabase,logout,toast,fail,saved(data){
+    const wasIncomplete=!profile.photo;
+    profile=data;
+    if(wasIncomplete) location.hash='#/';
+    else route();
+  }});
+}
+function reviews(root,signal){
+  const ref=location.hash.split('/')[2];
+  root.innerHTML='<section class="page"><h1>Reviews</h1><div class="review-list card"></div></section>';
+  if(!/^[a-f0-9-]{36}$/i.test(ref||'')){location.hash='#/';return;}
+  showReviews($('.review-list',root),supabase,{p_ref:ref},signal);
+}
+const routes = { '': home, auth: authView, offer, trips, vehicles, profile:profilePage, reviews };
+const priv = new Set(['offer','trips','vehicles','profile','reviews']);
+function closeMenu(){
+  const toggle=$('#menu-toggle');
+  if(!toggle) return;
+  toggle.setAttribute('aria-expanded','false');
+  $('#menu-links').hidden=true;
+}
+document.addEventListener('click',event=>{if(!event.target.closest('#nav')) closeMenu();});
+document.addEventListener('keydown',event=>{
+  if(event.key==='Escape' && $('#menu-toggle[aria-expanded=true]')){
+    closeMenu();
+    $('#menu-toggle').focus();
+  }
+});
 function nav() {
-  const k = location.hash.replace(/^#\/?/, '');
-  const a = (h, t) => `<a href="#/${h}" class="${k === h ? 'on' : ''}">${t}</a>`;
-  $('#nav').innerHTML = a('', 'Search') + (user ? a('offer', 'Offer a ride') + a('trips', 'My rides') + '<a href="#/messages" id="inbox">Messages <span data-unread="all" hidden></span></a>' + a('vehicles', 'Vehicles') + '<a href="#" id="out">Log out</a>' : a('auth', 'Log in'));
+  const k=location.hash.replace(/^#\/?/,'').split('/')[0];
+  const a=(h,t)=>`<a href="#/${h}" ${k===h?'aria-current="page" class="on"':''}>${t}</a>`;
+  $('#nav').innerHTML=`<button id="menu-toggle" type="button" aria-controls="menu-links" aria-expanded="false">
+    <svg viewBox="0 0 24 24" width="21" height="21" aria-hidden="true"><path d="M3 5h18M3 12h18M3 19h18" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg> Menu
+    <span data-unread="all" hidden></span></button>
+    <div id="menu-links" hidden>${a('', 'Search')}${user ? a('offer','Offer a ride')+a('trips','My rides')+
+      '<a href="#/messages" id="inbox">Messages <span data-unread="all" hidden></span></a>'+
+      a('vehicles','Vehicles')+a('profile','My profile') : a('auth','Log in')}</div>`;
+  const toggle=$('#menu-toggle'),links=$('#menu-links');
+  toggle.onclick=()=>{
+    links.hidden=!links.hidden;
+    toggle.setAttribute('aria-expanded',String(!links.hidden));
+  };
+  links.onclick=closeMenu;
   chat.session(user?.id);
-  $('#inbox')?.addEventListener('click', e=>{e.preventDefault();chat.open();});
-  $('#out')?.addEventListener('click', async e => {
-    e.preventDefault();
-    await chat.disablePush();
-    const {error}=await supabase.auth.signOut();
-    if (error) fail(error);
-    else toast('You’re logged out.', 'success');
-  });
+  $('#inbox')?.addEventListener('click',e=>{e.preventDefault();chat.open();});
 }
 let view;
 async function route() {
@@ -521,7 +542,7 @@ async function route() {
   view=new AbortController();
   const {signal}=view;
   cleanup?.(); cleanup = null; app.onclick = null;
-  const k = location.hash.replace(/^#\/?/, '');
+  const k = location.hash.replace(/^#\/?/, '').split('/')[0];
   if(k==='messages'&&user) {
     history.replaceState(null,'','#/trips');
     await route();
@@ -537,6 +558,7 @@ let access='checking', generation=0, validating=false, checkingUser;
 function clearSessionView(state) {
   access=state;
   document.body.dataset.access=state;
+  profile=null;
   user=null;
   view?.abort();
   cleanup?.();
@@ -571,6 +593,10 @@ async function setSession(next,message) {
     if(current!==generation) return;
     if(error || typeof data!=='boolean') return cannotVerify();
     if(!data) return blockAccount();
+    const self=await supabase.rpc('my_profile');
+    if(current!==generation) return;
+    if(self.error||!self.data) return cannotVerify();
+    profile=self.data;
   }
   if(!locs.length){
     const r=await supabase.from('locations').select('id,locality_name,coordinates').order('locality_name');
@@ -583,7 +609,7 @@ async function setSession(next,message) {
   user=next??null;
   access='ready';
   document.body.dataset.access=access;
-  if(user && location.hash==='#/auth') history.replaceState(null,'','#/');
+  if(user && location.hash==='#/auth') history.replaceState(null,'',profile.photo?'#/':'#/profile');
   if(message) toast(message,'success');
   route();
 }
